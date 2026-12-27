@@ -4,7 +4,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-BronchoRoute (formerly Lung Navigator): a macOS Electron app plus a Python pipeline. It turns a chest CT archive into an airway model and bronchoscopy routes. Use the terms in `GLOSSARY.md` (Case, Archive, Lesion, RouteTarget). Remote: GitHub (`valinagacevschi/BronchoRoute`) is primary. GitLab CI only deploys the viewer-only server image.
+BronchoRoute (formerly Lung Navigator): an Electron app for macOS and Windows plus a Python pipeline. It turns a chest CT archive into an airway model and bronchoscopy routes. Use the terms in `GLOSSARY.md` (Case, Archive, Lesion, RouteTarget). Remote: GitHub (`valinagacevschi/BronchoRoute`) is primary. GitLab CI only deploys the viewer-only server image.
 
 Source files start with a `// Changes: ...` header comment. Keep it up to date.
 
