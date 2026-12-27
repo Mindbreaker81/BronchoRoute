@@ -1,7 +1,7 @@
 {
   "name": "bronchoroute",
   "productName": "BronchoRoute",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "private": true,
   "description": "BronchoRoute desktop shell",
   "main": "main.js",
