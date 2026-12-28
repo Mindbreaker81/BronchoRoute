@@ -115,12 +115,15 @@ test("weights manifest lists the datasets the app runs", () => {
   const manifest = loadManifest(path.join(__dirname, "weights-manifest.json"));
   assert.equal(manifest.repo, "valinagacevschi/BronchoRoute");
   assert.equal(manifest.tag, "weights-v1");
-  assert.equal(manifest.totalsegmentator_version, "2.18.0");
+  assert.equal(manifest.totalsegmentator_version, "3.0.1");
   assert.deepEqual(manifest.files.map((file) => file.dataset), [
     "Dataset117_lung_airways_arteries_veins_282subj",
     "Dataset291_TotalSegmentator_part1_organs_1559subj",
-    "Dataset297_TotalSegmentator_total_3mm_1559subj",
+    "Dataset293_TotalSegmentator_part3_cardiac_1559subj",
     "Dataset298_TotalSegmentator_total_6mm_1559subj",
+    "Dataset836_TotalSegmentator_total_3mm_1559subj",
+    "Dataset837_TotalSegmentator_total_6mm_1559subj",
+    "Dataset913_lung_nodules",
   ]);
   for (const file of manifest.files) {
     assert.equal(file.asset, `${file.dataset}.zip`);

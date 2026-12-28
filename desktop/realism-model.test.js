@@ -10,7 +10,7 @@ const model = require("./realism-model");
 const body = Buffer.alloc(16384, 7);
 const expected = { expectedBytes: body.length, expectedSha: crypto.createHash("sha256").update(body).digest("hex") };
 function temp(t) { const root = fs.mkdtempSync(path.join(os.tmpdir(), "realism-test-")); t.after(() => fs.rmSync(root, { recursive: true, force: true })); return root; }
-function dest(root) { return path.join(root, "models/realism/broncho-flow-int8.onnx"); }
+function dest(root) { return path.join(root, "models/realism/unet-ct-int8.onnx"); }
 async function serve(t, handler) {
   const server = http.createServer(handler);
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -84,12 +84,22 @@ test("encrypted key storage and unavailable keychain", t => {
   keys.clearKey(); assert.equal(keys.hasKey(), false);
 });
 
-test("redirects do not forward the bearer credential", async t => {
-  const root = temp(t); let forwarded = false;
-  const other = await serve(t, (_req, res) => { forwarded = true; res.end(body); });
+test("redirects follow the hop but do not forward the bearer credential", async t => {
+  const root = temp(t);
+  let empty = false;
+  const other = await serve(t, (req, res) => {
+    empty = req.headers.authorization === undefined;
+    if (req.headers.range) {
+      assert.equal(req.headers.range, "bytes=0-");
+      res.writeHead(206, { "Content-Range": `bytes 0-${body.length - 1}/${body.length}` });
+    } else {
+      res.writeHead(200, { "Content-Length": body.length });
+    }
+    res.end(body);
+  });
   const base = await serve(t, (_req, res) => { res.writeHead(302, { Location: other }); res.end(); });
-  await assert.rejects(model.download(options(root, base)), { code: "interrupted" });
-  assert.equal(forwarded, false);
+  assert.equal((await model.download(options(root, base))).state, "verified");
+  assert.equal(empty, true);
 });
 test("server ignoring Range restarts the partial", async t => {
   const root = temp(t);
@@ -97,4 +107,19 @@ test("server ignoring Range restarts the partial", async t => {
   fs.writeFileSync(dest(root) + ".partial", body.subarray(0, 500));
   const base = await serve(t, (req, res) => { assert.equal(req.headers.range, "bytes=500-"); res.end(body); });
   assert.equal((await model.download(options(root, base))).state, "verified");
+});
+test("previous checkpoint reports outdated and download replaces it", async t => {
+  const root = temp(t);
+  fs.mkdirSync(path.dirname(dest(root)), { recursive: true });
+  const legacy = path.join(path.dirname(dest(root)), "broncho-flow-int8.onnx");
+  fs.writeFileSync(legacy, Buffer.alloc(16));
+  fs.writeFileSync(legacy + ".verified", "stale");
+  assert.equal(model.status(root, expected).state, "outdated");
+  const base = await serve(t, (_req, res) => res.end(body));
+  assert.equal((await model.download(options(root, base))).state, "verified");
+  assert.equal(fs.existsSync(legacy), false);
+  assert.equal(fs.existsSync(legacy + ".verified"), false);
+  assert.equal(model.status(root, expected).state, "verified");
+  model.remove(root);
+  assert.equal(fs.existsSync(legacy), false);
 });

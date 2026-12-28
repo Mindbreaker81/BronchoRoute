@@ -21,11 +21,12 @@ const SPLASH = "Starting the AI stack… (first launch can take about a minute)"
 // os.totalmem() is physical bytes. A 16 GB Mac is not below this line.
 const MIN_RAM_BYTES = 16 * 1024 * 1024 * 1024;
 
-function hardwareBlockReason(arch) {
-  if (arch !== "arm64") {
-    return "BronchoRoute requires an Apple Silicon Mac (arm64).";
-  }
-  return null;
+function hardwareBlockReason(arch, platform) {
+  // Windows builds (x64) are supported; macOS stays Apple Silicon (arm64) only.
+  if (platform === "win32") return null;
+  if (platform == null && arch === "arm64") return null;
+  if (platform === "darwin" && arch === "arm64") return null;
+  return "BronchoRoute requires an Apple Silicon Mac (arm64).";
 }
 
 function shouldWarnLowRam(totalBytes, ramWarningShown) {
@@ -131,8 +132,13 @@ function sidecarLaunch(packaged, resourcesPath, options, baseEnv) {
   env.TOTALSEG_WEIGHTS_PATH = path.join(options.dataRoot, "models", "nnunet", "results");
   const config = path.join(env.TOTALSEG_HOME_DIR, "config.json");
   ensureSendUsageStatsFalse(config);
+  const platform = options.platform || process.platform;
+  const pythonCommand =
+    platform === "win32"
+      ? path.join(resourcesPath, "python", "python.exe")
+      : path.join(resourcesPath, "python", "bin", "python3");
   return {
-    command: path.join(resourcesPath, "python", "bin", "python3"),
+    command: pythonCommand,
     args: [path.join(cwd, args[0]), ...args.slice(1)],
     cwd,
     env,
@@ -284,7 +290,13 @@ function saveImageDefaultPath(baseDir, defaultName) {
   return path.join(baseDir, "BronchoRoute", defaultName);
 }
 
-const SAVE_REPORT_NAME_RE = /^local-\d{3}_report_\d{8}-\d{4}\.pdf$/;
+const CASE_ID_RE = /^local-\d{3,}$/;
+
+function isCaseId(value) {
+  return typeof value === "string" && CASE_ID_RE.test(value);
+}
+
+const SAVE_REPORT_NAME_RE = /^local-\d{3,}_report_\d{8}-\d{4}\.pdf$/;
 
 function isSaveReportName(name) {
   return typeof name === "string" && SAVE_REPORT_NAME_RE.test(name);
@@ -367,7 +379,9 @@ function resolveFfmpeg(options = {}) {
     if (typeof resourcesPath !== "string" || resourcesPath.trim() === "") {
       throw new Error("Video export needs ffmpeg");
     }
-    const bundled = path.join(resourcesPath, "ffmpeg", "ffmpeg");
+    const platform = options.platform || process.platform;
+    const bundledName = platform === "win32" ? "ffmpeg.exe" : "ffmpeg";
+    const bundled = path.join(resourcesPath, "ffmpeg", bundledName);
     if (!exists(bundled)) throw new Error("Video export needs ffmpeg");
     return bundled;
   }
@@ -409,6 +423,7 @@ module.exports = {
   isPngBytes,
   resolveSaveImageBaseDir,
   saveImageDefaultPath,
+  isCaseId,
   isSaveReportName,
   saveReportDefaultPath,
   JPEG_SIGNATURE,

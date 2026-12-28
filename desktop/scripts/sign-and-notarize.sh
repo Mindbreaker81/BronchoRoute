@@ -8,7 +8,13 @@ caller_pwd=$PWD
 desktop=$(cd "$(dirname "$0")/.." && pwd)
 cd "$desktop"
 
-TEAM_ID="${TEAM_ID:-488B4W32U2}"
+TEAM_ID="${TEAM_ID:-}"
+
+if [[ -z "$TEAM_ID" ]]; then
+  echo "Set TEAM_ID to your 10-character Apple team id." >&2
+  exit 1
+fi
+
 if [[ ! "$TEAM_ID" =~ ^[A-Z0-9]{10}$ ]]; then
   echo "TEAM_ID must be a 10-character Apple team id." >&2
   exit 1
@@ -382,8 +388,10 @@ if [[ "$adhoc" -eq 0 ]]; then
   mkdir -p "$stage"
   ditto "$APP" "$stage/$(basename "$APP")"
   ln -s /Applications "$stage/Applications"
+  cp "$APP/Contents/Resources/icon.icns" "$stage/.VolumeIcon.icns"
+  SetFile -a C "$stage"
   rm -f "$dmg_path"
-  hdiutil create -volname "BronchoRoute" -srcfolder "$stage" -ov -format UDZO "$dmg_path"
+  hdiutil create -volname "BronchoRoute $version" -srcfolder "$stage" -ov -format UDZO "$dmg_path"
   hdiutil verify "$dmg_path"
   codesign --sign "$IDENTITY" --timestamp --force "$dmg_path"
   codesign --verify --verbose=2 "$dmg_path"

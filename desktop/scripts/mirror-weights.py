@@ -19,24 +19,22 @@ from pathlib import Path
 
 REPO = "valinagacevschi/BronchoRoute"
 TAG = "weights-v1"
-VERSION = "2.18.0"
+VERSION = "3.0.1"
 
-# TotalSegmentator 3.0.1 runs the lobe step as total_v2, which loads the same
-# v2 weights: lung_vessels is task 117 and, with robust_crop, the 3 mm model
-# 297; total_v2 --roi_subset runs organs part 291 and the 6 mm crop model 298.
-# The current ROI set also asks for heart, aorta and pulmonary_vein, which
-# live in the cardiac part (Dataset293). This tag does not mirror 293 yet, so
-# a packaged app that requests those ROIs falls back to a runtime download.
-# Add Dataset293_TotalSegmentator_part3_cardiac_1559subj here and to the
-# weights-v1 release before shipping those layers offline.
-# The nodule stage runs the open lung_nodules task, which loads task 913
-# weights plus the 6 mm total v3 rough-crop model 837. Pack both into the
-# release and regenerate the manifest before shipping nodule output offline.
+# The thoracic datasets the app actually runs, plus their crop models.
+# total_v2 with --roi_subset downloads all five organ parts (291-295) but only
+# runs organs (291) + cardiac (293); 292/294/295 are downloaded-then-discarded,
+# so they are intentionally NOT mirrored here and are fetched from upstream at
+# runtime instead of bloating our release. Crop models: lung_vessels (robust) ->
+# 836 (3mm); total_v2 default -> 298 (6mm); lung_nodules -> 837 (6mm). Nodule
+# task itself is 913. Dataset297 (total 3mm fast) is dropped: the app never
+# passes --fast.
 DATASETS = (
     "Dataset117_lung_airways_arteries_veins_282subj",
     "Dataset291_TotalSegmentator_part1_organs_1559subj",
-    "Dataset297_TotalSegmentator_total_3mm_1559subj",
+    "Dataset293_TotalSegmentator_part3_cardiac_1559subj",
     "Dataset298_TotalSegmentator_total_6mm_1559subj",
+    "Dataset836_TotalSegmentator_total_3mm_1559subj",
     "Dataset837_TotalSegmentator_total_6mm_1559subj",
     "Dataset913_lung_nodules",
 )

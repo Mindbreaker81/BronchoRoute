@@ -1,7 +1,11 @@
+// Changes: update-check failures are logged to stderr; the manual check shows an error dialog.
+// Changes: save and record IPC return file sizes for the usage trace.
+// Changes: start the App session after health and export traces to Downloads over IPC.
 // Changes: desktop window opens the editing page, not the read-only viewer (#70).
 // Changes: drop first-launch disclaimer overlay; FileVault note shows on its own.
 // Changes: splash and disclaimer/FileVault overlays follow viewer theme tokens.
 // Changes: check GitHub Releases after load when updates_enabled; ask before download/install.
+// Changes: app menu "Check for Updates…" runs the same check on demand.
 // Changes: download mirrored weights before packaged processing.
 // Changes: Record IPC saves an MP4 under Movies/BronchoRoute and cancels if the window closes.
 // Changes: native Save image dialog under Pictures/BronchoRoute; never log the path.
@@ -14,7 +18,7 @@
 // Changes: native Archive IPC and File menu alongside sidecar lifecycle.
 "use strict";
 
-const { app, BrowserWindow, dialog, ipcMain, Menu, session, safeStorage } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, Menu, session } = require("electron");
 const { execFile, spawn } = require("node:child_process");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
@@ -41,6 +45,7 @@ const {
   isPngBytes,
   resolveSaveImageBaseDir,
   saveImageDefaultPath,
+  isCaseId,
   isSaveReportName,
   saveReportDefaultPath,
   isSaveVideoName,
@@ -63,6 +68,7 @@ const {
   maybeCheckForUpdates,
   readUpdatesEnabled,
   settingsFilePath,
+  stripPaths,
 } = require("./updater");
 
 app.setName("BronchoRoute");
@@ -305,6 +311,19 @@ async function waitForHealth(port, token, timeoutMs) {
   throw new Error("Sidecar did not answer /healthz");
 }
 
+// Trace writes never block or break the app: failures are ignored here.
+async function startAppSession(port, token) {
+  try {
+    await fetch(`${sidecarOrigin(port)}/api/traces/app-session`, {
+      method: "POST",
+      headers: { "X-BronchoRoute-Token": token, "Content-Type": "application/json" },
+      body: JSON.stringify({ app_version: app.getVersion() }),
+    });
+  } catch (err) {
+    // The sidecar is local; a missed launch event is not worth a dialog.
+  }
+}
+
 async function chooseStartUrl(port, token) {
   const origin = sidecarOrigin(port);
   const response = await fetch(`${origin}/api/cases`, {
@@ -502,7 +521,7 @@ async function saveImage(event, payload) {
   } catch (err) {
     throw new Error("Could not save image");
   }
-  return { saved: true };
+  return { saved: true, size: body.byteLength };
 }
 
 function installSaveImage() {
@@ -515,7 +534,7 @@ async function saveReport(event, payload) {
   }
   const caseId = payload && payload.caseId;
   const defaultName = payload && payload.defaultName;
-  if (typeof caseId !== "string" || !/^local-\d{3}$/.test(caseId)) {
+  if (!isCaseId(caseId)) {
     throw new Error("Invalid report case");
   }
   if (!isSaveReportName(defaultName)) {
@@ -550,22 +569,36 @@ async function saveReport(event, payload) {
       nodeIntegration: false,
     },
   });
+  let reportSize = null;
   try {
+    const maps = payload.maps;
+    if (!maps || ![maps.anatomical, maps.topology].every(
+      value => typeof value === "string" && value.length <= 8000000 && value.startsWith("data:image/jpeg;base64,")
+    )) throw new Error("Missing report maps");
+    const form = new URLSearchParams({ anatomical: maps.anatomical, topology: maps.topology });
     await reportWindow.loadURL(
       `http://127.0.0.1:${allowedPort}/api/cases/${encodeURIComponent(caseId)}/report`,
+      { postData: [{ type: "rawData", bytes: Buffer.from(form.toString()) }],
+        extraHeaders: "Content-Type: application/x-www-form-urlencoded\r\n" },
     );
+    // Never save an error page or a report with missing snapshot images.
+    const ready = await reportWindow.webContents.executeJavaScript(
+      'document.querySelectorAll(".overview img").length === 2 && Array.from(document.images).every(i => i.complete && i.naturalWidth > 0)'
+    );
+    if (!ready) throw new Error("Report images could not be loaded");
     const pdf = await reportWindow.webContents.printToPDF({
       printBackground: true,
       pageSize: "A4",
     });
     fs.mkdirSync(path.dirname(result.filePath), { recursive: true });
     fs.writeFileSync(result.filePath, pdf);
+    reportSize = pdf.byteLength;
   } catch (err) {
     throw new Error("Could not save report");
   } finally {
     reportWindow.destroy();
   }
-  return { saved: true };
+  return { saved: true, size: reportSize };
 }
 
 function installReport() {
@@ -617,6 +650,7 @@ async function recordStart(event, payload) {
       height,
       fps: 30,
       outPath: result.filePath,
+      platform: process.platform,
     });
   } catch (err) {
     if (err && err.message === "Video export needs ffmpeg") {
@@ -625,7 +659,7 @@ async function recordStart(event, payload) {
     throw new Error("Could not record video");
   }
   const recordingId = crypto.randomBytes(16).toString("hex");
-  recordings.set(recordingId, { encoder, width, height });
+  recordings.set(recordingId, { encoder, width, height, filePath: result.filePath });
   return { recordingId };
 }
 
@@ -651,7 +685,13 @@ async function recordStop(event, payload) {
   if (!session) throw new Error("Unknown recording");
   recordings.delete(recordingId);
   await session.encoder.finish();
-  return { saved: true };
+  let size = null;
+  try {
+    size = fs.statSync(session.filePath).size;
+  } catch (err) {
+    size = null;
+  }
+  return { saved: true, size };
 }
 
 async function recordCancel(event, payload) {
@@ -692,19 +732,16 @@ let realismAbort = null;
 let realismDownload = null;
 function installRealismModel() {
   const root = () => resolveDataRoot(process.env, app.getPath("userData"));
-  const keys = realismModel.keyStore(app.getPath("userData"), safeStorage);
-  const current = () => ({ ...realismModel.status(root()), hasKey: keys.hasKey() });
+  const current = () => realismModel.status(root());
   const handlers = {
     status: current,
-    "set-key": key => { keys.setKey(key); return { hasKey: keys.hasKey() }; },
-    "clear-key": () => { keys.clearKey(); return { hasKey: false }; },
     cancel: () => { realismAbort?.abort(); return true; },
     remove: () => { if (realismDownload) return { error: "busy" }; realismModel.remove(root()); return current(); },
     download: () => {
       if (realismDownload) return realismDownload;
-      const key = keys.getKey();
       realismAbort = new AbortController();
-      realismDownload = realismModel.download({ dataRoot: root(), key, signal: realismAbort.signal,
+      realismDownload = realismModel.download({ dataRoot: root(),
+        signal: realismAbort.signal,
         onProgress: progress => {
           if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("bronchoroute:realism-model-progress", progress);
         },
@@ -764,7 +801,20 @@ function installWeights() {
 function installArchiveMenu() {
   ipcMain.handle("bronchoroute:open-archive", event => openArchive(event));
   Menu.setApplicationMenu(Menu.buildFromTemplate([
-    { role: "appMenu" },
+    { label: app.name, submenu: [
+      { role: "about" },
+      { label: "Check for Updates…", click: () => { checkForUpdatesManually(); } },
+      { type: "separator" },
+      ...(process.platform === "darwin" ? [
+        { role: "services" },
+        { type: "separator" },
+        { role: "hide" },
+        { role: "hideOthers" },
+        { role: "unhide" },
+        { type: "separator" },
+      ] : []),
+      { role: "quit" },
+    ] },
     { label: "File", submenu: [
       { label: "Open Archive…", accelerator: "CmdOrCtrl+O", click: () => {
         openArchive({ sender: mainWindow.webContents }).catch(() => {});
@@ -804,6 +854,7 @@ async function launch() {
   allowedPort = port;
   installTokenHeader(port, token);
   await waitForHealth(port, token, HEALTH_TIMEOUT_MS);
+  await startAppSession(port, token);
   await maybeWarnLowRam(port, token);
   const url = await chooseStartUrl(port, token);
   await mainWindow.loadURL(url);
@@ -816,13 +867,20 @@ async function launch() {
   };
 }
 
+function loadUpdater() {
+  try {
+    return configureUpdater(require("electron-updater").autoUpdater);
+  } catch (err) {
+    return null;
+  }
+}
+
 function startUpdateCheck(dataRoot) {
   const updatesEnabled = readUpdatesEnabled(settingsFilePath(dataRoot));
   let updater = null;
   if (app.isPackaged && updatesEnabled === true) {
-    try {
-      updater = configureUpdater(require("electron-updater").autoUpdater);
-    } catch (err) {
+    updater = loadUpdater();
+    if (!updater) {
       process.stderr.write("update check skipped: electron-updater unavailable\n");
       return;
     }
@@ -833,11 +891,31 @@ function startUpdateCheck(dataRoot) {
     updater,
     dialog,
     browserWindow: mainWindow,
-  }).catch(() => {});
+  }).catch((err) => {
+    process.stderr.write(`update check failed: ${stripPaths(String((err && err.message) || err))}\n`);
+  });
+}
+
+async function checkForUpdatesManually() {
+  const updater = app.isPackaged ? loadUpdater() : null;
+  if (app.isPackaged && !updater) {
+    dialog.showErrorBox("BronchoRoute", "The updater is unavailable in this build.");
+    return;
+  }
+  await maybeCheckForUpdates({
+    manual: true,
+    packaged: app.isPackaged,
+    updater,
+    dialog,
+    browserWindow: mainWindow,
+  }).catch((err) => {
+    process.stderr.write(`update check failed: ${stripPaths(String((err && err.message) || err))}\n`);
+    dialog.showErrorBox("BronchoRoute", "Could not check for updates. Try again later.");
+  });
 }
 
 async function start() {
-  const blocked = hardwareBlockReason(process.arch);
+  const blocked = hardwareBlockReason(process.arch, process.platform);
   if (blocked) {
     process.stderr.write(`${blocked}\n`);
     dialog.showErrorBox("BronchoRoute", blocked);
@@ -890,12 +968,14 @@ function isDirectLaunch() {
   if (require.main === module) {
     return true;
   }
-  const arg = process.argv[1];
-  if (!arg) {
-    return false;
-  }
-  const resolved = path.resolve(arg);
-  return resolved === __dirname || resolved === __filename;
+  // The engine starts the app with its own switches before the app path, so
+  // argv[1] is not always the entry point. Scan the positional arguments.
+  return process.argv.slice(1)
+    .filter((arg) => !arg.startsWith("-"))
+    .some((arg) => {
+      const resolved = path.resolve(arg);
+      return resolved === __dirname || resolved === __filename;
+    });
 }
 
 if (isDirectLaunch()) {

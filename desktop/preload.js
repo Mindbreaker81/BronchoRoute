@@ -1,3 +1,4 @@
+// Changes: Settings Export traces goes through the sidecar, not IPC.
 // Changes: queue Archive IPC until import.js registers onOpenArchive (⌘O race).
 // Changes: expose model-weight status, download, and cancel.
 // Changes: expose Record start, frame, stop, and cancel.
@@ -57,8 +58,6 @@ contextBridge.exposeInMainWorld("bronchoroute", {
     return webUtils.getPathForFile(file);
   },
   realismModelStatus: () => ipcRenderer.invoke("bronchoroute:realism-model-status"),
-  realismModelSetKey: key => ipcRenderer.invoke("bronchoroute:realism-model-set-key", key),
-  realismModelClearKey: () => ipcRenderer.invoke("bronchoroute:realism-model-clear-key"),
   realismModelDownload: () => ipcRenderer.invoke("bronchoroute:realism-model-download"),
   realismModelCancel: () => ipcRenderer.invoke("bronchoroute:realism-model-cancel"),
   realismModelRemove: () => ipcRenderer.invoke("bronchoroute:realism-model-remove"),
